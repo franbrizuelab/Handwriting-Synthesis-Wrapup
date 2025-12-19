@@ -6,11 +6,39 @@ from tensorflow.python.ops import control_flow_ops
 from tensorflow.python.ops import math_ops
 from tensorflow.python.ops import tensor_array_ops
 from tensorflow.python.ops import variable_scope as vs
-from tensorflow.python.ops.rnn_cell_impl import _concat, _like_rnncell
 from tensorflow.python.ops.rnn import _maybe_tensor_shape_from_tensor
 from tensorflow.python.util import nest
 from tensorflow.python.framework import tensor_shape
 from tensorflow.python.eager import context
+
+# Compatibility: this project originally targeted TF r1.4-era internal APIs.
+# TF 1.15 no longer exposes some helpers (e.g. _like_rnncell), so we provide
+# a minimal local fallback when needed.
+try:
+    from tensorflow.python.ops.rnn_cell_impl import _concat, _like_rnncell
+except ImportError:  # TF >= 1.15
+    from tensorflow.python.ops.rnn_cell_impl import _concat
+
+    def _like_rnncell(cell):  # type: ignore
+        return (
+            cell is not None
+            and callable(cell)
+            and hasattr(cell, "output_size")
+            and hasattr(cell, "state_size")
+            and hasattr(cell, "zero_state")
+        )
+
+
+def _in_graph_mode() -> bool:
+    """
+    TF internal helper compatibility across TF 1.x/2.x.
+    This project runs in graph mode; eager is not supported here.
+    """
+    if hasattr(context, "in_graph_mode"):
+        return bool(context.in_graph_mode())
+    if hasattr(context, "executing_eagerly"):
+        return not bool(context.executing_eagerly())
+    return True
 
 
 def raw_rnn(cell, loop_fn, parallel_iterations=None, swap_memory=False, scope=None):
@@ -37,7 +65,7 @@ def raw_rnn(cell, loop_fn, parallel_iterations=None, swap_memory=False, scope=No
     # determined by the parent scope, or is set to place the cached
     # Variable using the same placement as for the rest of the RNN.
     with vs.variable_scope(scope or "rnn") as varscope:
-        if context.in_graph_mode():
+        if _in_graph_mode():
             if varscope.caching_device is None:
                 varscope.set_caching_device(lambda op: op.device)
 
